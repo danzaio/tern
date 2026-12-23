@@ -1,0 +1,66 @@
+name: Bench drag
+
+# Passes a frame while dragging an omp chat, before and after a change, with the
+# executables of a Bench Windows run. Lives on this fork's bench branch only.
+on:
+   push:
+      branches: [bench/drag]
+   workflow_dispatch:
+
+permissions:
+   contents: read
+   actions: read
+
+jobs:
+   drag:
+      name: ${{ matrix.name }} ${{ matrix.appearance }}
+      runs-on: windows-latest
+      timeout-minutes: 90
+      strategy:
+         fail-fast: false
+         matrix:
+            name: [main, glass]
+            appearance: [light, dark]
+      steps:
+         - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+           with:
+              persist-credentials: false
+
+         - uses: actions/download-artifact@v4
+           with:
+              name: tern-${{ matrix.name }}
+              path: exe
+              run-id: 51424628851
+              github-token: ${{ github.token }}
+
+         - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+           with:
+              python-version: '3.13'
+
+         # The pane a recording plays in runs `exec`, a shell builtin elsewhere.
+         - name: Stand in for the recorded agent
+           shell: pwsh
+           run: |
+              Copy-Item bench/standin.js C:\standin.js
+              Set-Content -Path C:\Windows\exec.cmd -Value '@node C:\standin.js'
+              New-Item -ItemType Directory -Force cfg | Out-Null
+              Set-Content -Path cfg\settings.json -Value '{ "shell": "C:/Program Files/Git/bin/bash.exe" }'
+
+         - name: Drag
+           shell: pwsh
+           env:
+              STENCIL_GPU_API: d3d11
+              PYTHONUTF8: '1'
+           run: |
+              $env:TERN_CONFIG_DIR = "$pwd\cfg"
+              $env:TERN_DAEMON_SOCKET = "$pwd\bench.sock"
+              $env:STENCIL_FIXTURE_ROOT = "$pwd\app\tern"
+              python bench/drag.py "$pwd\exe\tern.exe" ${{ matrix.appearance }} "$pwd\out"
+
+         - uses: actions/upload-artifact@v4
+           if: always()
+           with:
+              name: drag-${{ matrix.name }}-${{ matrix.appearance }}
+              path: out
+              if-no-files-found: ignore
+              retention-days: 14
