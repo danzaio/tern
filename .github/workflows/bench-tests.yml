@@ -1,0 +1,55 @@
+name: Bench tests
+
+# The renderer's tests on `main` and on a branch, as pr.yml runs them on Linux.
+# Lives on this fork's bench branch only.
+on:
+   push:
+      branches: [bench/tests]
+   workflow_dispatch:
+
+permissions:
+   contents: read
+
+jobs:
+   test:
+      name: ${{ matrix.name }}
+      runs-on: ubuntu-24.04
+      timeout-minutes: 120
+      strategy:
+         fail-fast: false
+         matrix:
+            include:
+               - { name: main, repo: stencil-hq/tern, ref: 8055aad39be577abc82a0d5f1499d32e30988629 }
+               - { name: glass, repo: danzaio/tern, ref: ff34d02842d02c3c51d197be8d96f49d2fe14b5c }
+      env:
+         CARGO_TERM_COLOR: never
+         CARGO_INCREMENTAL: '0'
+      steps:
+         - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+           with:
+              repository: ${{ matrix.repo }}
+              ref: ${{ matrix.ref }}
+              persist-credentials: false
+
+         - name: Install Rust
+           run: rustup toolchain install
+
+         - name: Install Linux test dependencies
+           run: |
+              sudo apt-get update
+              sudo apt-get install -y --no-install-recommends mold mesa-vulkan-drivers libvulkan1 libegl1 libegl-mesa0 libgl1-mesa-dri fonts-dejavu-core jq
+              echo 'COMPILER_PATH=/usr/libexec/mold' >>"$GITHUB_ENV"
+
+         - name: Fetch assets
+           run: python3 tools/assets/assets.py fetch lib
+
+         - name: Formatting
+           run: cargo fmt -p stencil-gfx -p stencil-ui -- --check
+
+         - name: stencil-gfx
+           if: success() || failure()
+           run: cargo test --locked -p stencil-gfx --lib --test it --no-fail-fast
+
+         - name: stencil-ui paint
+           if: success() || failure()
+           run: cargo test --locked -p stencil-ui --lib paint::
