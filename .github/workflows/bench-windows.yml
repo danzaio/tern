@@ -1,0 +1,57 @@
+name: Bench Windows
+
+# Tern for Windows before and after a change, to play one scene in both on a PC.
+# Lives on this fork's bench branch only.
+on:
+   push:
+      branches: [bench/windows]
+   workflow_dispatch:
+
+permissions:
+   contents: read
+
+jobs:
+   exe:
+      name: ${{ matrix.name }}
+      runs-on: windows-latest
+      timeout-minutes: 300
+      strategy:
+         fail-fast: false
+         matrix:
+            include:
+               - { name: main, repo: stencil-hq/tern, ref: 8055aad39be577abc82a0d5f1499d32e30988629 }
+               - { name: glass, repo: danzaio/tern, ref: ff34d02842d02c3c51d197be8d96f49d2fe14b5c }
+      env:
+         CARGO_TERM_COLOR: never
+         CARGO_INCREMENTAL: '0'
+         CARGO_PROFILE_RELEASE_LTO: 'off'
+         CARGO_PROFILE_RELEASE_DEBUG: '0'
+      steps:
+         - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+           with:
+              repository: ${{ matrix.repo }}
+              ref: ${{ matrix.ref }}
+              persist-credentials: false
+
+         - name: Install Rust
+           run: rustup toolchain install
+
+         - uses: Swatinem/rust-cache@v2
+           with:
+              shared-key: windows-release-nolto
+
+         - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+           with:
+              python-version: '3.13'
+
+         - name: Fetch assets
+           run: python tools/assets/assets.py fetch lib app
+
+         - name: Build
+           run: cargo build --release --locked -p tern --bin tern --no-default-features --features devtools
+
+         - uses: actions/upload-artifact@v4
+           with:
+              name: tern-${{ matrix.name }}
+              path: target/release/tern.exe
+              retention-days: 14
