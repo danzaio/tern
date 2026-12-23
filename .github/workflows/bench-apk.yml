@@ -1,0 +1,92 @@
+name: Bench APK
+
+# Debuggable arm64 APKs of several revisions, each under its own package, to
+# compare them on one phone. Lives on this fork's bench branch only.
+on:
+   push:
+      branches: [bench/apk]
+   workflow_dispatch:
+
+permissions:
+   contents: read
+
+jobs:
+   apk:
+      name: ${{ matrix.name }}
+      runs-on: ubuntu-24.04
+      timeout-minutes: 300
+      strategy:
+         fail-fast: false
+         matrix:
+            include:
+               - { name: main, repo: stencil-hq/tern, ref: 8055aad39be577abc82a0d5f1499d32e30988629 }
+               - { name: pr512, repo: stencil-hq/tern, ref: refs/pull/512/head }
+               - { name: p5p6, repo: Runnin4ik/tern, ref: 72aba516cf9cf68937b3934a20469bce5026f430 }
+      env:
+         CARGO_TERM_COLOR: never
+         CARGO_INCREMENTAL: '0'
+         CARGO_PROFILE_RELEASE_LTO: 'off'
+      steps:
+         - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+           with:
+              repository: ${{ matrix.repo }}
+              ref: ${{ matrix.ref }}
+              persist-credentials: false
+
+         - name: Free disk space
+           run: |
+              sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
+              df -h /
+
+         - name: Install Rust
+           run: |
+              rustup toolchain install
+              rustup target add aarch64-linux-android
+
+         - uses: Swatinem/rust-cache@v2
+           with:
+              shared-key: android-release-nolto
+
+         - name: Install the Android SDK packages
+           run: |
+              sdk=$RUNNER_TEMP/sdk
+              yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" --install \
+                 'platforms;android-36' 'build-tools;35.0.0' 'ndk;27.1.12297006' >/dev/null
+              {
+                 echo "ANDROID_HOME=$sdk"
+                 echo "ANDROID_SDK_ROOT=$sdk"
+                 echo "ANDROID_NDK_HOME=$sdk/ndk/27.1.12297006"
+                 echo "ANDROID_NDK=$sdk/ndk/27.1.12297006"
+                 echo "ANDROID_NDK_ROOT=$sdk/ndk/27.1.12297006"
+              } >>"$GITHUB_ENV"
+
+         - name: Name the package after the revision
+           env:
+              NAME: ${{ matrix.name }}
+           run: |
+              id=so.stencil.tern.bench.$NAME
+              sed -i \
+                 -e "s/package=\"so\.stencil\.tern\"/package=\"$id\"/" \
+                 -e "s/android:authorities=\"so\.stencil\.tern\./android:authorities=\"$id./" \
+                 -e "s/android:label=\"Tern\"/android:label=\"T $NAME\"/" \
+                 tools/android/AndroidManifest.xml
+              grep -nE "package=|authorities=|label=" tools/android/AndroidManifest.xml
+
+         - name: Write the debug key
+           env:
+              KEYSTORE: ${{ secrets.BENCH_KEYSTORE }}
+           run: |
+              mkdir -p ~/.android
+              printf '%s' "$KEYSTORE" | base64 --decode >~/.android/debug.keystore
+
+         - name: Build
+           run: |
+              export JAVA_HOME=$JAVA_HOME_17_X64
+              tools/android/build.sh --release --debuggable -- --no-default-features --features devtools --locked
+              mv target/android/Tern.apk "target/android/Tern-${{ matrix.name }}.apk"
+
+         - uses: actions/upload-artifact@v4
+           with:
+              name: Tern-${{ matrix.name }}
+              path: target/android/Tern-*.apk
+              retention-days: 14
