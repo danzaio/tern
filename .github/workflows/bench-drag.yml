@@ -41,6 +41,8 @@ jobs:
          - name: Stand in for the recorded agent
            shell: pwsh
            run: |
+              # Its command writes to /dev/null, a file on the current drive here.
+              New-Item -ItemType Directory -Force D:\dev, C:\dev | Out-Null
               Copy-Item bench/standin.js C:\standin.js
               Set-Content -Path C:\Windows\exec.cmd -Value '@node C:\standin.js'
               New-Item -ItemType Directory -Force cfg | Out-Null

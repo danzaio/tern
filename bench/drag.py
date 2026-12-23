@@ -54,7 +54,12 @@ while '"ok":true' not in ctl("ready", check=False):
 print(f"ready after {time.time() - started:.0f} s", flush=True)
 for command in (f"appearance {appearance}", "size 393 873 2.75", "phone", "home-indicator 24", "ready"):
     ctl(command)
-print(ctl(f'surface-play "{FIXTURE}" until s:1#138', check=False), flush=True)
+try:
+    ctl(f'surface-play "{FIXTURE}" until s:1#138')
+except RuntimeError as error:
+    ctl("shot failed", check=False)
+    ctl("quit", check=False)
+    sys.exit(str(error))
 ctl("scroll 60")
 ctl("wait 500")
 ctl("perf on")
