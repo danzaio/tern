@@ -4,6 +4,10 @@ use stencil_color::filter as matrix;
 
 use super::*;
 
+/// The source of a seed whose slot is not known yet: larger than any quad, as
+/// the atlas around a slot is, so no pipeline is chosen for an exact copy.
+const UNPLACED: Rect = Rect::new(-1e9, -1e9, 2e9, 2e9);
+
 /// What a layer reads its backdrop for ([`Canvas::plan_backdrop`]).
 pub(super) enum Read {
 	/// Its backdrop filters' result, composited under its content (and its
@@ -24,6 +28,10 @@ pub(super) struct Planned {
 	pub(super) key:        u64,
 	/// Parent device px of the result's texel 0.
 	pub(super) tex_origin: Vec2,
+	/// The atlas holding the result (`Tex::Backdrop`).
+	atlas:                 u64,
+	/// Its slot there; `None` until the parent's batch is packed.
+	slot:                  Option<[u32; 2]>,
 }
 
 /// Glass's raster seed ([`Canvas::plan_seed`]): its filtered backdrop drawn
@@ -37,6 +45,9 @@ pub(super) struct Seed {
 	pub(super) key:      u64,
 	/// Whether every filter in the seed backdrop's chain was compiled.
 	pub(super) complete: bool,
+	/// Set while the result waits in the parent's batch, whose flush places
+	/// the draw ([`Canvas::place_seed`]).
+	late:                Option<SeedSpace>,
 }
 
 /// Texels past a slot's margin that stay filled behind everything a blur
@@ -325,6 +336,7 @@ impl Canvas {
 					};
 					at..at + pushed
 				},
+				seed: None,
 				draws,
 				space,
 				glass,
@@ -339,7 +351,7 @@ impl Canvas {
 			}
 			(group.atlas, None)
 		};
-		let planned = Planned { key, tex_origin: Vec2::from(tex_origin) };
+		let planned = Planned { key, tex_origin: Vec2::from(tex_origin), atlas: job.0, slot: job.1 };
 		if sense_only {
 			return None;
 		}
@@ -457,9 +469,10 @@ impl Canvas {
 	/// Plans glass `layer` (a backdrop filter, no filter, vibrant ink
 	/// inside), its raster drawn at `scale` texels per local px, for its
 	/// raster to start with its filtered backdrop: the backdrop's punch lands
-	/// in `parent` and the result is computed now (the parent's pending
-	/// batch flushed), for the raster to draw it ([`Seed`]) where the
-	/// parent's composite would have lain under it. Over an opaque parent,
+	/// in `parent` and the result joins the parent's batch, for the raster to
+	/// draw it ([`Seed`], placed by [`Self::place_seed`]) where the parent's
+	/// composite would have lain under it. The raster's passes run after the
+	/// batch's, so glasses that do not overlap share one. Over an opaque parent,
 	/// or a translucent one at full opacity, the pixels are the same; the ink
 	/// inside reads that face as its backdrop. `None` (nothing planned) when
 	/// `m` rotates, skews, flips or projects, or the shape misses the parent:
@@ -478,17 +491,15 @@ impl Canvas {
 		let (sx, sy, tx, ty) = upright(m)?;
 		let planned =
 			self.plan_backdrop(cx, sh, parent, layer, m, shape, radii, opacity, Read::Seed(scale))?;
-		self.flush_backdrops(cx, sh, parent);
-		let entry = self.caches.backdrops.get(&planned.key)?;
-		let complete = entry.complete;
-		let (atlas, origin) = (entry.atlas, entry.origin);
-		let (src, texel) = self.backdrop_src(atlas, origin, planned.tex_origin);
-		let tex = Tex::Backdrop(atlas);
-		// `src` is in the parent's device px, where local px `p` lands at
-		// `p·s + b`.
-		let s = Vec2::new(sx, sy) * parent.scale;
-		let b = (Vec2::new(tx, ty) - parent.origin) * parent.scale;
-		let src = Rect::new((src.x - b.x) / s.x, (src.y - b.y) / s.y, src.w / s.x, src.h / s.y);
+		let tex = Tex::Backdrop(planned.atlas);
+		let space = SeedSpace {
+			scale: Vec2::new(sx, sy) * parent.scale,
+			shift: (Vec2::new(tx, ty) - parent.origin) * parent.scale,
+		};
+		let (src, texel) = planned.slot.map_or((UNPLACED, Vec2::ZERO), |slot| {
+			let (src, texel) = self.backdrop_src(planned.atlas, slot, planned.tex_origin);
+			(space.local(src), texel)
+		});
 		// The layer's clip and shape clip the raster's surface already.
 		let radii = radii.clamped(&shape);
 		let (mut sr0, sr1) = radii4(&radii);
@@ -512,7 +523,23 @@ impl Canvas {
 			params: [1.0, 0.0, row_bits(NONE), mask_kind],
 			extra: [texel.x, texel.y, mask_base, mask_n],
 		};
-		Some(Seed { comp, tex, key: planned.key, complete })
+		let late = planned.slot.is_none().then_some(space);
+		Some(Seed { comp, tex, key: planned.key, complete: late.is_none(), late })
+	}
+
+	/// Has the flush of `parent`'s batch point composite `at`, the draw of
+	/// `seed` in its raster, at the result it still waits for.
+	pub(super) fn place_seed(parent: &mut Surf, seed: &Seed, at: usize) {
+		if let Some(space) = seed.late
+			&& let Some(batch) = parent.batch.as_mut()
+			&& let Some(job) = batch
+				.groups
+				.iter_mut()
+				.flat_map(|g| &mut g.jobs)
+				.find(|j| j.key == seed.key)
+		{
+			job.seed = Some((at, space));
+		}
 	}
 
 	/// Points vibrant ink's pass parameters `params` (index in
@@ -782,7 +809,9 @@ impl Canvas {
 					complete,
 				});
 				let (src, texel) = self.backdrop_src(atlas, *slot, j.tex_origin);
-				for c in &mut self.bufs.comps[j.comps.clone()] {
+				let seed = j.seed.map(|(at, space)| (at, space.local(src)));
+				for (at, src) in j.comps.clone().map(|at| (at, src)).chain(seed) {
+					let c = &mut self.bufs.comps[at];
 					c.src = src;
 					c.extra[0] = texel.x;
 					c.extra[1] = texel.y;
