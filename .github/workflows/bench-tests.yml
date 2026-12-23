@@ -52,4 +52,4 @@ jobs:
 
          - name: stencil-ui paint
            if: success() || failure()
-           run: cargo test --locked -p stencil-ui --lib paint::
+           run: 'cargo test --locked -p stencil-ui --lib paint::'
