@@ -19,9 +19,8 @@ jobs:
          fail-fast: false
          matrix:
             include:
-               - { name: main, repo: stencil-hq/tern, ref: 8055aad39be577abc82a0d5f1499d32e30988629 }
-               - { name: pr512, repo: stencil-hq/tern, ref: refs/pull/512/head }
-               - { name: p5p6, repo: Runnin4ik/tern, ref: 72aba516cf9cf68937b3934a20469bce5026f430 }
+               - { name: glass, repo: danzaio/tern, ref: ff34d02842d02c3c51d197be8d96f49d2fe14b5c }
+               - { name: stack, repo: danzaio/tern, ref: de320328b9b1505e0170d291ed8fd61a9e245588 }
       env:
          CARGO_TERM_COLOR: never
          CARGO_INCREMENTAL: '0'
