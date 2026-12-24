@@ -19,8 +19,7 @@ jobs:
          fail-fast: false
          matrix:
             include:
-               - { name: glass, repo: danzaio/tern, ref: ff34d02842d02c3c51d197be8d96f49d2fe14b5c }
-               - { name: stack, repo: danzaio/tern, ref: de320328b9b1505e0170d291ed8fd61a9e245588 }
+               - { name: novo, repo: stencil-hq/tern, ref: 47310ef88b1e78ca83de49cd2474f1534606b22f }
       env:
          CARGO_TERM_COLOR: never
          CARGO_INCREMENTAL: '0'
